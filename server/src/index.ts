@@ -1,0 +1,52 @@
+import 'dotenv/config';
+import http from 'node:http';
+import express from 'express';
+import cors from 'cors';
+import { Server } from 'socket.io';
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+} from '@wtr-tourney/shared';
+import { notificationHub } from './sse/notificationHub.js';
+import { registerSocketHandlers } from './sockets/index.js';
+
+const PORT = Number(process.env.PORT ?? 3001);
+const CLIENT_URL = process.env.CLIENT_URL ?? 'http://localhost:5173';
+
+const app = express();
+
+app.use(
+  cors({
+    origin: CLIENT_URL,
+    credentials: true,
+  })
+);
+app.use(express.json());
+
+// Endpoint de santé
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'wtr-tourney-server' });
+});
+
+// Flux SSE dédié aux notifications globales admin
+app.get('/api/tournaments/:code/notifications/stream', (req, res) => {
+  void notificationHub.handleStream(req, res);
+});
+
+const httpServer = http.createServer(app);
+
+// Serveur Socket.IO forcé sur WebSocket pour tous les autres événements
+const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+  cors: {
+    origin: CLIENT_URL,
+    credentials: true,
+  },
+  transports: ['websocket'],
+});
+
+registerSocketHandlers(io);
+
+httpServer.listen(PORT, () => {
+  console.log(`[WTR-Tourney] Serveur prêt sur http://localhost:${PORT}`);
+  console.log(`[WTR-Tourney] WebSocket (Socket.IO) + SSE actifs`);
+});

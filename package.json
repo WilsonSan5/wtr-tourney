@@ -1,0 +1,24 @@
+{
+  "name": "wtr-tourney",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@wtr-tourney/shared",
+    "dev": "npm run build:shared && concurrently -n SERVER,CLIENT -c cyan,magenta \"npm run dev --workspace=@wtr-tourney/server\" \"npm run dev --workspace=@wtr-tourney/client\"",
+    "dev:server": "npm run build:shared && npm run dev --workspace=@wtr-tourney/server",
+    "dev:client": "npm run build:shared && npm run dev --workspace=@wtr-tourney/client",
+    "build": "npm run build:shared && npm run build --workspace=@wtr-tourney/server && npm run build --workspace=@wtr-tourney/client",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:generate": "npm run db:generate --workspace=@wtr-tourney/server",
+    "db:migrate": "npm run db:migrate --workspace=@wtr-tourney/server",
+    "db:studio": "npm run db:studio --workspace=@wtr-tourney/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

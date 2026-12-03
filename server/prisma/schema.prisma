@@ -1,0 +1,136 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TournamentStatus {
+  WAITING
+  IN_PROGRESS
+  FINISHED
+}
+
+enum PairingMode {
+  RANDOM
+  MANUAL
+}
+
+enum PlayerRole {
+  PLAYER
+  ADMIN
+}
+
+enum MatchStatus {
+  WAITING_PLAYERS
+  PENDING
+  REPORTED
+  DISPUTED
+  VALIDATED
+}
+
+enum ChatSenderRole {
+  PLAYER
+  ADMIN
+  SYSTEM
+}
+
+enum NotificationLevel {
+  INFO
+  WARNING
+  URGENT
+}
+
+model Tournament {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(16)
+  name        String           @db.VarChar(100)
+  status      TournamentStatus @default(WAITING)
+  pairingMode PairingMode      @default(RANDOM) @map("pairing_mode")
+  maxPlayers  Int              @default(16) @map("max_players")
+  winnerId    String?          @map("winner_id") @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  players       Player[]
+  matches       Match[]
+  messages      ChatMessage[]
+  notifications Notification[]
+
+  @@map("tournaments")
+}
+
+model Player {
+  id           String     @id @default(uuid()) @db.Uuid
+  tournamentId String     @map("tournament_id") @db.Uuid
+  nickname     String     @db.VarChar(32)
+  role         PlayerRole @default(PLAYER)
+  sessionToken String     @unique @default(uuid()) @map("session_token") @db.Uuid
+  isOnline     Boolean    @default(false) @map("is_online")
+  isEliminated Boolean    @default(false) @map("is_eliminated")
+  joinedAt     DateTime   @default(now()) @map("joined_at")
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, nickname])
+  @@index([tournamentId])
+  @@map("players")
+}
+
+model Match {
+  id               String      @id @default(uuid()) @db.Uuid
+  tournamentId     String      @map("tournament_id") @db.Uuid
+  round            Int
+  position         Int
+  nextMatchId      String?     @map("next_match_id") @db.Uuid
+  nextMatchSlot    Int?        @map("next_match_slot")
+  player1Id        String?     @map("player1_id") @db.Uuid
+  player2Id        String?     @map("player2_id") @db.Uuid
+  status           MatchStatus @default(WAITING_PLAYERS)
+  reportedById     String?     @map("reported_by_id") @db.Uuid
+  reportedWinnerId String?     @map("reported_winner_id") @db.Uuid
+  scoreP1          Int?        @map("score_p1")
+  scoreP2          Int?        @map("score_p2")
+  disputedById     String?     @map("disputed_by_id") @db.Uuid
+  disputeReason    String?     @map("dispute_reason")
+  winnerId         String?     @map("winner_id") @db.Uuid
+  resolvedByAdmin  Boolean     @default(false) @map("resolved_by_admin")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  tournament      Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  nextMatch       Match?     @relation("BracketProgression", fields: [nextMatchId], references: [id], onDelete: SetNull)
+  previousMatches Match[]    @relation("BracketProgression")
+
+  @@index([tournamentId, round, position])
+  @@map("matches")
+}
+
+model ChatMessage {
+  id           String         @id @default(uuid()) @db.Uuid
+  tournamentId String         @map("tournament_id") @db.Uuid
+  senderId     String?        @map("sender_id") @db.Uuid
+  senderName   String         @map("sender_name") @db.VarChar(32)
+  senderRole   ChatSenderRole @map("sender_role")
+  content      String         @db.VarChar(500)
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@index([tournamentId, createdAt])
+  @@map("chat_messages")
+}
+
+model Notification {
+  id           Int               @id @default(autoincrement())
+  tournamentId String            @map("tournament_id") @db.Uuid
+  senderId     String?           @map("sender_id") @db.Uuid
+  level        NotificationLevel @default(INFO)
+  message      String            @db.VarChar(300)
+  createdAt    DateTime          @default(now()) @map("created_at")
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@index([tournamentId, id])
+  @@map("notifications")
+}
