@@ -7,6 +7,13 @@ import {
   type FinalizeMatchOutput,
 } from '../services/matchService.js';
 import { notifyAssignedDuels } from './bracketHandlers.js';
+import {
+  parseMatchContest,
+  parseMatchId,
+  parseMatchReport,
+  parseResolveDispute,
+  safeAck,
+} from './payloadValidation.js';
 import { rooms, type TypedIOServer, type TypedSocket } from './types.js';
 
 async function broadcastFinalizedMatch(
@@ -38,6 +45,7 @@ export function registerMatchHandlers(
   socket: TypedSocket
 ): void {
   socket.on('match:report', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournamentId, playerId } = socket.data;
       if (!tournamentId || !playerId) {
@@ -47,25 +55,23 @@ export function registerMatchHandlers(
       const result = await reportMatchResult({
         tournamentId,
         playerId,
-        matchId: payload.matchId,
-        winnerId: payload.winnerId,
-        scoreP1: payload.scoreP1,
-        scoreP2: payload.scoreP2,
+        ...parseMatchReport(payload),
       });
 
       io.to(rooms.tournament(tournamentId)).emit(
         'bracket:updated',
         result.matches
       );
-      ack?.({ ok: true, data: { match: result.match } });
+      reply?.({ ok: true, data: { match: result.match } });
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 
   socket.on('match:validate', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournamentId, playerId } = socket.data;
       if (!tournamentId || !playerId) {
@@ -75,19 +81,20 @@ export function registerMatchHandlers(
       const result = await validateMatchResult({
         tournamentId,
         playerId,
-        matchId: payload.matchId,
+        ...parseMatchId(payload),
       });
 
       await broadcastFinalizedMatch(io, tournamentId, result);
-      ack?.({ ok: true, data: { match: result.match } });
+      reply?.({ ok: true, data: { match: result.match } });
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 
   socket.on('match:contest', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournamentId, playerId } = socket.data;
       if (!tournamentId || !playerId) {
@@ -97,8 +104,7 @@ export function registerMatchHandlers(
       const result = await contestMatchResult({
         tournamentId,
         playerId,
-        matchId: payload.matchId,
-        reason: payload.reason,
+        ...parseMatchContest(payload),
       });
 
       io.to(rooms.tournament(tournamentId)).emit(
@@ -114,15 +120,16 @@ export function registerMatchHandlers(
         match: result.match,
       });
 
-      ack?.({ ok: true, data: { match: result.match } });
+      reply?.({ ok: true, data: { match: result.match } });
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 
   socket.on('admin:resolve_dispute', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournamentId, playerId, role } = socket.data;
       if (!tournamentId || !playerId || role !== 'ADMIN') {
@@ -135,11 +142,7 @@ export function registerMatchHandlers(
       const result = await resolveDispute({
         tournamentId,
         adminPlayerId: playerId,
-        matchId: payload.matchId,
-        action: payload.action,
-        winnerId: payload.winnerId,
-        scoreP1: payload.scoreP1,
-        scoreP2: payload.scoreP2,
+        ...parseResolveDispute(payload),
       });
 
       if (result.kind === 'RESET') {
@@ -155,11 +158,11 @@ export function registerMatchHandlers(
         await broadcastFinalizedMatch(io, tournamentId, result);
       }
 
-      ack?.({ ok: true, data: { match: result.match } });
+      reply?.({ ok: true, data: { match: result.match } });
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 }
