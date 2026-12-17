@@ -1,26 +1,62 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MAX_PLAYERS } from '@wtr-tourney/shared';
+import { ensureSocketConnected, socket } from '../lib/socket';
+import { saveSessionToken } from '../lib/storage';
 
 export function HomePage() {
   const navigate = useNavigate();
   const [tournamentName, setTournamentName] = useState('');
+  const [adminNickname, setAdminNickname] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [nickname, setNickname] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleCreate = (e: FormEvent) => {
+  const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (!tournamentName.trim()) return;
-    // TODO: émettre 'tournament:create' via WebSocket puis rediriger vers /t/:code
-    navigate(`/t/DEMO`, { state: { createName: tournamentName.trim() } });
+    const trimmedName = tournamentName.trim();
+    if (!trimmedName || creating) return;
+
+    setError(null);
+    setCreating(true);
+
+    try {
+      await ensureSocketConnected();
+
+      socket.emit(
+        'tournament:create',
+        {
+          name: trimmedName,
+          adminNickname: adminNickname.trim() || undefined,
+        },
+        (res) => {
+          setCreating(false);
+          if (!res.ok) {
+            setError(res.error.message);
+            return;
+          }
+          saveSessionToken(res.data.code, res.data.sessionToken);
+          navigate(`/t/${res.data.code}`);
+        }
+      );
+    } catch (err) {
+      setCreating(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de créer le tournoi.'
+      );
+    }
   };
 
   const handleJoin = (e: FormEvent) => {
     e.preventDefault();
-    if (!joinCode.trim() || !nickname.trim()) return;
-    navigate(`/t/${joinCode.trim().toUpperCase()}`, {
-      state: { nickname: nickname.trim() },
-    });
+    const code = joinCode.trim().toUpperCase();
+    const nick = nickname.trim();
+    if (!code || !nick) return;
+    setError(null);
+    navigate(`/t/${code}`, { state: { nickname: nick } });
   };
 
   return (
@@ -37,6 +73,12 @@ export function HomePage() {
         </p>
       </header>
 
+      {error && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-center text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
       <div className="grid gap-6 md:grid-cols-2">
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
           <h2 className="text-lg font-semibold text-white">Rejoindre un salon</h2>
@@ -46,15 +88,17 @@ export function HomePage() {
           <form onSubmit={handleJoin} className="mt-5 flex flex-col gap-4">
             <input
               type="text"
-              placeholder="Code salon (ex. WTR482)"
+              placeholder="Code salon (ex. K7P4M2)"
+              maxLength={16}
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white uppercase outline-none focus:border-indigo-500"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm tracking-wider text-white uppercase outline-none focus:border-indigo-500"
               required
             />
             <input
               type="text"
-              placeholder="Votre pseudo"
+              placeholder="Votre pseudo (2 à 24 car.)"
+              minLength={2}
               maxLength={24}
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
@@ -63,7 +107,7 @@ export function HomePage() {
             />
             <button
               type="submit"
-              className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500"
+              className="cursor-pointer rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500"
             >
               Rejoindre le tournoi
             </button>
@@ -81,17 +125,27 @@ export function HomePage() {
             <input
               type="text"
               placeholder="Nom du tournoi"
+              minLength={2}
               maxLength={80}
               value={tournamentName}
               onChange={(e) => setTournamentName(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
               required
             />
+            <input
+              type="text"
+              placeholder="Pseudo organisateur (optionnel, défaut : Admin)"
+              maxLength={24}
+              value={adminNickname}
+              onChange={(e) => setAdminNickname(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+            />
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500"
+              disabled={creating}
+              className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Créer le salon
+              {creating ? 'Création en cours…' : 'Créer le salon'}
             </button>
           </form>
         </section>
