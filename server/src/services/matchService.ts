@@ -116,6 +116,44 @@ export function assertCanValidateOrContest(
   }
 }
 
+/** Statuts depuis lesquels un duel peut encore être tranché ou réinitialisé. */
+const OPEN_MATCH_STATUSES: MatchStatus[] = [
+  'WAITING_PLAYERS',
+  'PENDING',
+  'REPORTED',
+  'DISPUTED',
+];
+
+/**
+ * Transition d'état atomique d'un duel.
+ *
+ * La mise à jour n'est appliquée que si le duel est encore dans l'un des
+ * statuts attendus (`UPDATE ... WHERE id = ? AND status IN (...)`).
+ * Si deux requêtes arrivent en même temps, PostgreSQL verrouille la ligne :
+ * la seconde réévalue la condition après le commit de la première, ne trouve
+ * plus de ligne (count = 0) et échoue proprement au lieu d'écraser l'état.
+ */
+async function transitionMatch(
+  tx: Prisma.TransactionClient,
+  matchId: string,
+  fromStatuses: MatchStatus[],
+  data: Prisma.MatchUncheckedUpdateManyInput
+) {
+  const { count } = await tx.match.updateMany({
+    where: { id: matchId, status: { in: fromStatuses } },
+    data,
+  });
+
+  if (count !== 1) {
+    throw new AppError(
+      'MATCH_STATE_CHANGED',
+      'Ce duel vient d’être modifié par une autre action. Rafraîchissez puis réessayez.'
+    );
+  }
+
+  return tx.match.findUniqueOrThrow({ where: { id: matchId } });
+}
+
 export interface FinalizeMatchOutput {
   match: MatchDTO;
   matches: MatchDTO[];
@@ -142,20 +180,26 @@ async function finalizeMatchInTx(
     scoreP1: number;
     scoreP2: number;
     resolvedByAdmin: boolean;
+    /** Statuts autorisés juste avant la validation (contrôle de concurrence). */
+    fromStatuses: MatchStatus[];
   }
 ): Promise<FinalizeMatchOutput> {
-  const { tournamentId, match, winnerId, scoreP1, scoreP2, resolvedByAdmin } =
-    params;
+  const {
+    tournamentId,
+    match,
+    winnerId,
+    scoreP1,
+    scoreP2,
+    resolvedByAdmin,
+    fromStatuses,
+  } = params;
 
-  const updatedMatch = await tx.match.update({
-    where: { id: match.id },
-    data: {
-      status: 'VALIDATED',
-      winnerId,
-      scoreP1,
-      scoreP2,
-      resolvedByAdmin,
-    },
+  const updatedMatch = await transitionMatch(tx, match.id, fromStatuses, {
+    status: 'VALIDATED',
+    winnerId,
+    scoreP1,
+    scoreP2,
+    resolvedByAdmin,
   });
 
   // Marquer le perdant comme éliminé
@@ -173,28 +217,33 @@ async function finalizeMatchInTx(
 
   // Progression dans l'arbre ou fin du tournoi (Finale)
   if (match.nextMatchId && (match.nextMatchSlot === 1 || match.nextMatchSlot === 2)) {
-    const nextMatch = await tx.match.findUnique({
-      where: { id: match.nextMatchId },
+    // On n'écrit que le slot de ce vainqueur : deux demi-finales validées
+    // en même temps ne peuvent donc pas s'écraser mutuellement.
+    const nextMatchId = match.nextMatchId;
+    await tx.match.update({
+      where: { id: nextMatchId },
+      data:
+        match.nextMatchSlot === 1
+          ? { player1Id: winnerId }
+          : { player2Id: winnerId },
     });
 
-    if (nextMatch) {
-      const nextP1 = match.nextMatchSlot === 1 ? winnerId : nextMatch.player1Id;
-      const nextP2 = match.nextMatchSlot === 2 ? winnerId : nextMatch.player2Id;
-      const becomesReady =
-        Boolean(nextP1 && nextP2) && nextMatch.status === 'WAITING_PLAYERS';
+    // Le duel suivant passe en PENDING dès que ses deux joueurs sont connus.
+    const { count: promoted } = await tx.match.updateMany({
+      where: {
+        id: nextMatchId,
+        status: 'WAITING_PLAYERS',
+        player1Id: { not: null },
+        player2Id: { not: null },
+      },
+      data: { status: 'PENDING' },
+    });
 
-      const updatedNext = await tx.match.update({
-        where: { id: nextMatch.id },
-        data: {
-          player1Id: nextP1,
-          player2Id: nextP2,
-          status: becomesReady ? 'PENDING' : nextMatch.status,
-        },
+    if (promoted === 1) {
+      const readyMatch = await tx.match.findUniqueOrThrow({
+        where: { id: nextMatchId },
       });
-
-      if (becomesReady) {
-        newlyAssignedMatch = toMatchDTO(updatedNext);
-      }
+      newlyAssignedMatch = toMatchDTO(readyMatch);
     }
   } else {
     // Match final validé -> tournoi terminé !
@@ -280,17 +329,14 @@ export async function reportMatchResult(input: {
       input.scoreP2
     );
 
-    const updated = await tx.match.update({
-      where: { id: match.id },
-      data: {
-        status: 'REPORTED',
-        reportedById: input.playerId,
-        reportedWinnerId: input.winnerId,
-        scoreP1: input.scoreP1,
-        scoreP2: input.scoreP2,
-        disputedById: null,
-        disputeReason: null,
-      },
+    const updated = await transitionMatch(tx, match.id, ['PENDING'], {
+      status: 'REPORTED',
+      reportedById: input.playerId,
+      reportedWinnerId: input.winnerId,
+      scoreP1: input.scoreP1,
+      scoreP2: input.scoreP2,
+      disputedById: null,
+      disputeReason: null,
     });
 
     const allMatches = await tx.match.findMany({
@@ -334,6 +380,7 @@ export async function validateMatchResult(input: {
       scoreP1: match.scoreP1 ?? 0,
       scoreP2: match.scoreP2 ?? 0,
       resolvedByAdmin: false,
+      fromStatuses: ['REPORTED'],
     });
   });
 }
@@ -362,13 +409,10 @@ export async function contestMatchResult(input: {
       input.reason.trim().slice(0, 300) ||
       'Résultat contesté par l’adversaire.';
 
-    const updated = await tx.match.update({
-      where: { id: match.id },
-      data: {
-        status: 'DISPUTED',
-        disputedById: input.playerId,
-        disputeReason: reason,
-      },
+    const updated = await transitionMatch(tx, match.id, ['REPORTED'], {
+      status: 'DISPUTED',
+      disputedById: input.playerId,
+      disputeReason: reason,
     });
 
     const systemMsg = await tx.chatMessage.create({
@@ -436,19 +480,16 @@ export async function resolveDispute(input: {
       const resetStatus: MatchStatus =
         match.player1Id && match.player2Id ? 'PENDING' : 'WAITING_PLAYERS';
 
-      const updated = await tx.match.update({
-        where: { id: match.id },
-        data: {
-          status: resetStatus,
-          reportedById: null,
-          reportedWinnerId: null,
-          scoreP1: null,
-          scoreP2: null,
-          disputedById: null,
-          disputeReason: null,
-          winnerId: null,
-          resolvedByAdmin: false,
-        },
+      const updated = await transitionMatch(tx, match.id, OPEN_MATCH_STATUSES, {
+        status: resetStatus,
+        reportedById: null,
+        reportedWinnerId: null,
+        scoreP1: null,
+        scoreP2: null,
+        disputedById: null,
+        disputeReason: null,
+        winnerId: null,
+        resolvedByAdmin: false,
       });
 
       const systemMsg = await tx.chatMessage.create({
@@ -495,6 +536,7 @@ export async function resolveDispute(input: {
       scoreP1,
       scoreP2,
       resolvedByAdmin: true,
+      fromStatuses: OPEN_MATCH_STATUSES,
     });
 
     return {
