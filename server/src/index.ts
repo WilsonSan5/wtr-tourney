@@ -8,7 +8,10 @@ import type {
   ServerToClientEvents,
 } from '@wtr-tourney/shared';
 import { notificationHub } from './sse/notificationHub.js';
-import { registerSocketHandlers } from './sockets/index.js';
+import {
+  registerSocketHandlers,
+  type SocketSessionData,
+} from './sockets/index.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const CLIENT_URL = process.env.CLIENT_URL ?? 'http://localhost:5173';
@@ -36,7 +39,12 @@ app.get('/api/tournaments/:code/notifications/stream', (req, res) => {
 const httpServer = http.createServer(app);
 
 // Serveur Socket.IO forcé sur WebSocket pour tous les autres événements
-const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+const io = new Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketSessionData
+>(httpServer, {
   cors: {
     origin: CLIENT_URL,
     credentials: true,

@@ -103,42 +103,74 @@ export interface ClientToServerEvents {
     payload: { code: string; nickname?: string; sessionToken?: string },
     ack?: (res: SocketAck<TournamentStatePayload>) => void
   ) => void;
-  'admin:start_tournament': (payload: {
-    mode: PairingMode;
-    pairings?: Array<[string, string | null]>;
-  }) => void;
-  'admin:assign_match': (payload: {
-    matchId: string;
-    player1Id: string | null;
-    player2Id: string | null;
-  }) => void;
-  'match:report': (payload: {
-    matchId: string;
-    winnerId: string;
-    scoreP1: number;
-    scoreP2: number;
-  }) => void;
-  'match:validate': (payload: { matchId: string }) => void;
-  'match:contest': (payload: { matchId: string; reason: string }) => void;
-  'admin:resolve_dispute': (payload: {
-    matchId: string;
-    action: 'RESOLVE' | 'RESET';
-    winnerId?: string;
-    scoreP1?: number;
-    scoreP2?: number;
-  }) => void;
-  'admin:notify': (payload: {
-    level: NotificationLevel;
-    message: string;
-  }) => void;
-  'chat:send': (payload: { content: string }) => void;
+  'admin:kick_player': (
+    payload: { playerId: string },
+    ack?: (res: SocketAck<{ playerId: string }>) => void
+  ) => void;
+  'admin:start_tournament': (
+    payload: {
+      mode: PairingMode;
+      pairings?: Array<[string | null, string | null]>;
+    },
+    ack?: (
+      res: SocketAck<{ tournament: TournamentDTO; matches: MatchDTO[] }>
+    ) => void
+  ) => void;
+  'admin:assign_match': (
+    payload: {
+      matchId: string;
+      player1Id: string | null;
+      player2Id: string | null;
+    },
+    ack?: (res: SocketAck<{ match: MatchDTO }>) => void
+  ) => void;
+  'match:report': (
+    payload: {
+      matchId: string;
+      winnerId: string;
+      scoreP1: number;
+      scoreP2: number;
+    },
+    ack?: (res: SocketAck<{ match: MatchDTO }>) => void
+  ) => void;
+  'match:validate': (
+    payload: { matchId: string },
+    ack?: (res: SocketAck<{ match: MatchDTO }>) => void
+  ) => void;
+  'match:contest': (
+    payload: { matchId: string; reason: string },
+    ack?: (res: SocketAck<{ match: MatchDTO }>) => void
+  ) => void;
+  'admin:resolve_dispute': (
+    payload: {
+      matchId: string;
+      action: 'RESOLVE' | 'RESET';
+      winnerId?: string;
+      scoreP1?: number;
+      scoreP2?: number;
+    },
+    ack?: (res: SocketAck<{ match: MatchDTO }>) => void
+  ) => void;
+  'admin:notify': (
+    payload: {
+      level: NotificationLevel;
+      message: string;
+    },
+    ack?: (res: SocketAck<{ notification: NotificationDTO }>) => void
+  ) => void;
+  'chat:send': (
+    payload: { content: string },
+    ack?: (res: SocketAck<{ message: ChatMessageDTO }>) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
   'tournament:state': (payload: TournamentStatePayload) => void;
+  'tournament:updated': (tournament: TournamentDTO) => void;
   'players:updated': (players: PlayerDTO[]) => void;
   'bracket:updated': (matches: MatchDTO[]) => void;
   'match:assigned': (payload: { match: MatchDTO; opponentName: string }) => void;
+  'player:kicked': (payload: { reason: string }) => void;
   'dispute:created': (payload: { match: MatchDTO }) => void;
   'chat:message': (message: ChatMessageDTO) => void;
   'error:action': (error: ActionErrorPayload) => void;
