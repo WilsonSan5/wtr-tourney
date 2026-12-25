@@ -1,4 +1,11 @@
+import { refreshDashboard } from '../services/dashboardService.js';
 import { AppError, toActionError } from '../services/errors.js';
+import {
+  notifyMatchContested,
+  notifyMatchFinalized,
+  notifyMatchReported,
+  notifyMatchReset,
+} from '../services/matchNotifications.js';
 import {
   contestMatchResult,
   reportMatchResult,
@@ -35,6 +42,9 @@ async function broadcastFinalizedMatch(
     );
   }
 
+  // Avant l'annonce du duel suivant, pour garder l'ordre des notifications.
+  await notifyMatchFinalized(result);
+
   if (result.newlyAssignedMatch) {
     await notifyAssignedDuels(io, tournamentId, [result.newlyAssignedMatch]);
   }
@@ -63,6 +73,8 @@ export function registerMatchHandlers(
         result.matches
       );
       reply?.({ ok: true, data: { match: result.match } });
+      refreshDashboard();
+      void notifyMatchReported(result.match);
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -86,6 +98,7 @@ export function registerMatchHandlers(
 
       await broadcastFinalizedMatch(io, tournamentId, result);
       reply?.({ ok: true, data: { match: result.match } });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -121,6 +134,8 @@ export function registerMatchHandlers(
       });
 
       reply?.({ ok: true, data: { match: result.match } });
+      refreshDashboard();
+      void notifyMatchContested(result.match);
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -154,11 +169,13 @@ export function registerMatchHandlers(
           'chat:message',
           result.systemMessage
         );
+        void notifyMatchReset(result.match);
       } else {
         await broadcastFinalizedMatch(io, tournamentId, result);
       }
 
       reply?.({ ok: true, data: { match: result.match } });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);

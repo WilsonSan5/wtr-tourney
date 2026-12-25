@@ -1,10 +1,12 @@
 import type { MatchDTO } from '@wtr-tourney/shared';
+import { refreshDashboard } from '../services/dashboardService.js';
 import { AppError, toActionError } from '../services/errors.js';
 import {
   assignMatchPlayers,
   startTournament,
 } from '../services/bracketService.js';
 import { listTournamentPlayers } from '../services/lobbyService.js';
+import { notifyDuelReady } from '../services/matchNotifications.js';
 import {
   parseAssignMatch,
   parseStartTournament,
@@ -36,6 +38,8 @@ export async function notifyAssignedDuels(
       match,
       opponentName: p1Name,
     });
+    // En plus du WebSocket (page du salon), le SSE prévient sur toutes les pages.
+    void notifyDuelReady(match);
   }
 }
 
@@ -79,6 +83,7 @@ export function registerBracketHandlers(
         ok: true,
         data: { tournament: result.tournament, matches: result.matches },
       });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -113,6 +118,7 @@ export function registerBracketHandlers(
       }
 
       reply?.({ ok: true, data: { match: result.match } });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);

@@ -7,6 +7,11 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
 enum TournamentStatus {
   WAITING
   IN_PROGRESS
@@ -43,6 +48,62 @@ enum NotificationLevel {
   URGENT
 }
 
+/// Compte du site. À ne pas confondre avec Player : un compte peut participer
+/// à plusieurs tournois, avec un Player par tournoi.
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  username     String   @unique @db.VarChar(24)
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(USER)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  sessions      UserSession[]
+  players       Player[]
+  notifications UserNotification[]
+
+  @@map("users")
+}
+
+/// Session de connexion : son id est la valeur du cookie.
+model UserSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_sessions")
+}
+
+/// Actualité publiée par un admin, visible par tous les comptes du site.
+model News {
+  id         Int      @id @default(autoincrement())
+  title      String   @db.VarChar(120)
+  content    String   @db.VarChar(1000)
+  authorName String   @map("author_name") @db.VarChar(24)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("news")
+}
+
+/// Notification personnelle (un seul destinataire). La table `notifications`
+/// contient, elle, les annonces d'un admin à tout un salon.
+model UserNotification {
+  id           Int      @id @default(autoincrement())
+  userId       String   @map("user_id") @db.Uuid
+  tournamentId String?  @map("tournament_id") @db.Uuid
+  message      String   @db.VarChar(300)
+  isRead       Boolean  @default(false) @map("is_read")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@index([userId, id])
+  @@map("user_notifications")
+}
+
 model Tournament {
   id          String           @id @default(uuid()) @db.Uuid
   code        String           @unique @db.VarChar(16)
@@ -58,12 +119,15 @@ model Tournament {
   messages      ChatMessage[]
   notifications Notification[]
 
+  userNotifications UserNotification[]
+
   @@map("tournaments")
 }
 
 model Player {
   id           String     @id @default(uuid()) @db.Uuid
   tournamentId String     @map("tournament_id") @db.Uuid
+  userId       String?    @map("user_id") @db.Uuid
   nickname     String     @db.VarChar(32)
   role         PlayerRole @default(PLAYER)
   sessionToken String     @unique @default(uuid()) @map("session_token") @db.Uuid
@@ -72,9 +136,11 @@ model Player {
   joinedAt     DateTime   @default(now()) @map("joined_at")
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@unique([tournamentId, nickname])
   @@index([tournamentId])
+  @@index([userId])
   @@map("players")
 }
 

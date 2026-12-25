@@ -1,5 +1,6 @@
 import type { PlayerRole } from '@wtr-tourney/shared';
-import { toActionError } from '../services/errors.js';
+import { refreshDashboard } from '../services/dashboardService.js';
+import { AppError, toActionError } from '../services/errors.js';
 import {
   createTournament,
   joinTournament,
@@ -8,6 +9,7 @@ import {
   setPlayerOnlineStatus,
 } from '../services/lobbyService.js';
 import { getTournamentSnapshot } from '../services/mappers.js';
+import { notifyUser } from '../services/userNotificationService.js';
 import { rooms, type TypedIOServer, type TypedSocket } from './types.js';
 
 const activeSocketsByPlayer = new Map<string, Set<string>>();
@@ -39,7 +41,8 @@ async function detachSocketFromCurrentSession(
     }
   }
 
-  socket.data = {};
+  socket.data = { user: socket.data.user };
+  refreshDashboard();
 }
 
 async function attachSocketToSession(
@@ -60,7 +63,7 @@ async function attachSocketToSession(
     await detachSocketFromCurrentSession(io, socket);
   }
 
-  socket.data = session;
+  socket.data = { user: socket.data.user, ...session };
 
   await socket.join(rooms.tournament(session.tournamentId));
   await socket.join(rooms.player(session.playerId));
@@ -82,7 +85,14 @@ export function registerLobbyHandlers(
 ): void {
   socket.on('tournament:create', async (payload, ack) => {
     try {
-      const { tournament, admin } = await createTournament(payload);
+      const { user } = socket.data;
+      if (user?.role !== 'ADMIN') {
+        throw new AppError('FORBIDDEN', 'Seul un administrateur peut créer un tournoi.');
+      }
+      const { tournament, admin } = await createTournament({
+        ...payload,
+        userId: user.id,
+      });
 
       await attachSocketToSession(io, socket, {
         tournamentId: tournament.id,
@@ -98,6 +108,7 @@ export function registerLobbyHandlers(
         ok: true,
         data: { code: tournament.code, sessionToken: admin.sessionToken },
       });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -107,7 +118,10 @@ export function registerLobbyHandlers(
 
   socket.on('tournament:join', async (payload, ack) => {
     try {
-      const { tournament, player } = await joinTournament(payload);
+      const { tournament, player } = await joinTournament({
+        ...payload,
+        userId: socket.data.user?.id,
+      });
 
       await attachSocketToSession(io, socket, {
         tournamentId: tournament.id,
@@ -124,6 +138,7 @@ export function registerLobbyHandlers(
       io.to(rooms.tournament(tournament.id)).emit('players:updated', players);
 
       ack?.({ ok: true, data: snapshot });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
@@ -138,7 +153,7 @@ export function registerLobbyHandlers(
         throw new Error('Non authentifié dans un salon.');
       }
 
-      const { players } = await kickPlayer(
+      const { players, kickedUserId, tournamentName } = await kickPlayer(
         tournamentId,
         playerId,
         payload.playerId
@@ -156,7 +171,7 @@ export function registerLobbyHandlers(
           if (targetSocket) {
             await targetSocket.leave(rooms.tournament(tournamentId));
             await targetSocket.leave(rooms.player(payload.playerId));
-            targetSocket.data = {};
+            targetSocket.data = { user: targetSocket.data.user };
           }
         }
         activeSocketsByPlayer.delete(payload.playerId);
@@ -164,6 +179,14 @@ export function registerLobbyHandlers(
 
       io.to(rooms.tournament(tournamentId)).emit('players:updated', players);
       ack?.({ ok: true, data: { playerId: payload.playerId } });
+      refreshDashboard();
+      if (kickedUserId) {
+        notifyUser(
+          kickedUserId,
+          tournamentId,
+          `L’admin t’a retiré du salon ${tournamentName}.`
+        ).catch((err) => console.error('[SSE] Notification non envoyée :', err));
+      }
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);

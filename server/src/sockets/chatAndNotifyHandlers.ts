@@ -1,3 +1,4 @@
+import { refreshDashboard } from '../services/dashboardService.js';
 import { AppError, toActionError } from '../services/errors.js';
 import { ChatRateLimiter, sendChatMessage } from '../services/chatService.js';
 import { createAdminNotification } from '../services/notificationService.js';
@@ -27,6 +28,7 @@ export function registerChatAndNotifyHandlers(
 
       io.to(rooms.tournament(tournamentId)).emit('chat:message', message);
       ack?.({ ok: true, data: { message } });
+      refreshDashboard();
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);

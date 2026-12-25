@@ -25,10 +25,12 @@ export function GlobalChat({
 }: GlobalChatProps) {
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Défile dans la liste seulement : scrollIntoView déplaçait toute la page.
+    const list = listRef.current;
+    list?.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
   }, [messages.length]);
 
   const handleSubmit = (e: FormEvent) => {
@@ -46,7 +48,7 @@ export function GlobalChat({
   };
 
   return (
-    <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:sticky lg:top-6 lg:h-[calc(100vh-11rem)]">
+    <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-800 bg-slate-900/70 p-4 lg:sticky lg:top-20 lg:h-[calc(100vh-11rem)]">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <h2 className="text-base font-semibold text-white">Chat global</h2>
         <span className="text-xs text-slate-400">
@@ -54,7 +56,10 @@ export function GlobalChat({
         </span>
       </div>
 
-      <div className="mt-3 flex flex-1 flex-col gap-2.5 overflow-y-auto pr-1 text-sm">
+      <div
+        ref={listRef}
+        className="mt-3 flex flex-1 flex-col gap-2.5 overflow-y-auto pr-1 text-sm"
+      >
         {messages.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-500">
             Aucun message pour le moment. Dites bonjour au salon !
@@ -114,7 +119,6 @@ export function GlobalChat({
             );
           })
         )}
-        <div ref={bottomRef} />
       </div>
 
       <form onSubmit={handleSubmit} className="mt-3 flex gap-2 pt-2">

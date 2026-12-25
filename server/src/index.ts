@@ -7,6 +7,7 @@ import type {
   ClientToServerEvents,
   ServerToClientEvents,
 } from '@wtr-tourney/shared';
+import { apiRouter } from './http/apiRouter.js';
 import { notificationHub } from './sse/notificationHub.js';
 import {
   registerSocketHandlers,
@@ -35,6 +36,9 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/tournaments/:code/notifications/stream', (req, res) => {
   void notificationHub.handleStream(req, res);
 });
+
+// Comptes, actualités et flux SSE du site (actualités, notifications, tableau de bord)
+app.use('/api', apiRouter);
 
 const httpServer = http.createServer(app);
 
