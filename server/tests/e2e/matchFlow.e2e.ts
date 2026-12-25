@@ -9,14 +9,10 @@
  * test sont créés avec des codes aléatoires et ne gênent pas les autres données.
  */
 import 'dotenv/config';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Server } from 'socket.io';
-import { io as connect, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { prisma } from '../../src/db.js';
-import { registerSocketHandlers } from '../../src/sockets/index.js';
 import { createTournament, joinTournament } from '../../src/services/lobbyService.js';
 import { startTournament } from '../../src/services/bracketService.js';
 import {
@@ -25,44 +21,24 @@ import {
   resolveDispute,
   validateMatchResult,
 } from '../../src/services/matchService.js';
+import { call, createTestUser, sleep, startTestServer, type TestServer } from './testServer.js';
 
 // ---------------------------------------------------------------------------
 // Serveur de test
 // ---------------------------------------------------------------------------
 
-let httpServer: http.Server;
-let ioServer: Server;
-let url: string;
-const sockets: Socket[] = [];
+let server: TestServer;
 
 before(async () => {
-  httpServer = http.createServer();
-  ioServer = new Server(httpServer, { transports: ['websocket'] });
-  registerSocketHandlers(ioServer as never);
-  await new Promise<void>((resolve) => httpServer.listen(0, resolve));
-  url = `http://localhost:${(httpServer.address() as AddressInfo).port}`;
+  server = await startTestServer();
 });
 
-after(async () => {
-  sockets.forEach((s) => s.close());
-  ioServer.close();
-  await prisma.$disconnect();
-});
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Émet un événement et attend l'ack ; échoue le test si le serveur refuse. */
-function call<T = any>(socket: Socket, event: string, payload: unknown): Promise<T> {
-  return new Promise((resolve, reject) => {
-    socket.emit(event, payload, (res: any) =>
-      res.ok ? resolve(res.data) : reject(new Error(`${event}: ${res.error.code}`))
-    );
-  });
-}
+after(() => server.close());
 
 /** Un client connecté qui enregistre les événements reçus. */
 interface TestClient {
   name: string;
+  cookie: string;
   socket: Socket;
   playerId?: string;
   assigned: string[];
@@ -70,10 +46,11 @@ interface TestClient {
   finished: number;
 }
 
-function newClient(name: string): TestClient {
-  const socket = connect(url, { transports: ['websocket'], forceNew: true });
-  sockets.push(socket);
-  const client: TestClient = { name, socket, assigned: [], disputes: [], finished: 0 };
+/** `cookie` : session d'un compte existant (deuxième onglet), sinon nouveau compte. */
+async function newClient(name: string, cookie?: string): Promise<TestClient> {
+  cookie ??= (await createTestUser(name === 'Admin' ? 'ADMIN' : 'USER')).cookie;
+  const socket = server.connect(cookie);
+  const client: TestClient = { name, cookie, socket, assigned: [], disputes: [], finished: 0 };
   socket.on('match:assigned', (p: any) => client.assigned.push(p.match.id));
   socket.on('dispute:created', (p: any) => client.disputes.push(p.match.id));
   socket.on('tournament:updated', (t: any) => {
@@ -158,7 +135,7 @@ describe('concurrence sur un duel', () => {
 // ---------------------------------------------------------------------------
 
 async function playFullTournament(playerCount: number) {
-  const admin = newClient('Admin');
+  const admin = await newClient('Admin');
   const { code } = await call(admin.socket, 'tournament:create', {
     name: `E2E ${playerCount} joueurs ${Date.now()}`,
     adminNickname: 'Admin',
@@ -167,17 +144,17 @@ async function playFullTournament(playerCount: number) {
 
   const players: TestClient[] = [];
   for (let i = 0; i < playerCount; i++) {
-    const client = newClient(`P${i}`);
+    const client = await newClient(`P${i}`);
     const state = await call(client.socket, 'tournament:join', { code, nickname: `P${i}` });
     client.playerId = state.self.id;
     players.push(client);
   }
 
-  // Deuxième onglet du joueur P0 (même session) : il doit tout recevoir aussi.
-  const { sessionToken } = await prisma.player.findUniqueOrThrow({ where: { id: players[0].playerId! } });
-  const secondTab = newClient('P0 (onglet 2)');
-  await call(secondTab.socket, 'tournament:join', { code, sessionToken });
-  secondTab.playerId = players[0].playerId;
+  // Deuxième onglet du joueur P0 (même compte) : il doit tout recevoir aussi.
+  const secondTab = await newClient('P0 (onglet 2)', players[0].cookie);
+  const { self } = await call(secondTab.socket, 'tournament:join', { code });
+  assert.equal(self.id, players[0].playerId);
+  secondTab.playerId = self.id;
 
   const everyone = [admin, ...players, secondTab];
   const clientOf = (playerId: string) => everyone.find((c) => c.playerId === playerId)!;
