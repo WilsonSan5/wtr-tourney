@@ -24,6 +24,17 @@ class NotificationHub {
       return;
     }
 
+    // À vérifier avant d'ouvrir le flux : ensuite, le statut 200 est déjà parti.
+    const tournament = await prisma.tournament.findUnique({
+      where: { code },
+      select: { id: true },
+    });
+    if (!tournament) {
+      res.status(404).json({ message: 'Salon introuvable' });
+      return;
+    }
+    if (res.destroyed) return; // onglet fermé pendant la vérification
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -45,31 +56,24 @@ class NotificationHub {
 
     if (!Number.isNaN(lastEventId)) {
       try {
-        const tournament = await prisma.tournament.findUnique({
-          where: { code },
-          select: { id: true },
+        const missed = await prisma.notification.findMany({
+          where: {
+            tournamentId: tournament.id,
+            id: { gt: lastEventId },
+          },
+          orderBy: { id: 'asc' },
         });
 
-        if (tournament) {
-          const missed = await prisma.notification.findMany({
-            where: {
-              tournamentId: tournament.id,
-              id: { gt: lastEventId },
-            },
-            orderBy: { id: 'asc' },
-          });
-
-          for (const item of missed) {
-            res.write(
-              this.formatEvent({
-                id: item.id,
-                tournamentId: item.tournamentId,
-                level: item.level,
-                message: item.message,
-                createdAt: item.createdAt.toISOString(),
-              })
-            );
-          }
+        for (const item of missed) {
+          res.write(
+            this.formatEvent({
+              id: item.id,
+              tournamentId: item.tournamentId,
+              level: item.level,
+              message: item.message,
+              createdAt: item.createdAt.toISOString(),
+            })
+          );
         }
       } catch (err) {
         console.error('[SSE] Erreur rejeu Last-Event-ID:', err);
