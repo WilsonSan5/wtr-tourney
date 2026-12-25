@@ -42,6 +42,7 @@ function validateNickname(raw: string): string {
 export async function createTournament(input: {
   name: string;
   adminNickname?: string;
+  userId?: string;
 }) {
   const name = input.name.trim();
   if (name.length < 2 || name.length > 100) {
@@ -66,6 +67,7 @@ export async function createTournament(input: {
     const admin = await tx.player.create({
       data: {
         tournamentId: tournament.id,
+        userId: input.userId,
         nickname: adminNickname,
         role: 'ADMIN',
         isOnline: true,
@@ -89,6 +91,7 @@ export async function joinTournament(input: {
   code: string;
   nickname?: string;
   sessionToken?: string;
+  userId?: string;
 }) {
   const code = input.code.trim().toUpperCase();
   if (!code) {
@@ -105,25 +108,26 @@ export async function joinTournament(input: {
       throw new AppError('TOURNAMENT_NOT_FOUND', `Aucun salon trouvé pour le code « ${code} ».`);
     }
 
-    // 1. Reconnexion prioritaire par sessionToken
-    if (input.sessionToken) {
-      const existing = tournament.players.find(
-        (p) => p.sessionToken === input.sessionToken
+    // 1. Reconnexion : le compte est déjà inscrit dans ce salon. Le sessionToken
+    //    ne sert qu'aux joueurs sans compte : sur un navigateur partagé, il ne
+    //    doit pas donner accès au joueur d'un autre compte.
+    const existing =
+      tournament.players.find((p) => input.userId && p.userId === input.userId) ??
+      tournament.players.find(
+        (p) => !p.userId && input.sessionToken && p.sessionToken === input.sessionToken
       );
-      if (existing) {
-        const updated = await tx.player.update({
-          where: { id: existing.id },
-          data: { isOnline: true },
-        });
-        return { tournament, player: updated, isNewJoin: false };
-      }
-
-      if (!input.nickname) {
-        throw new AppError(
-          'SESSION_NOT_FOUND',
-          'Session introuvable pour ce salon. Veuillez saisir un pseudo.'
-        );
-      }
+    if (existing) {
+      const updated = await tx.player.update({
+        where: { id: existing.id },
+        data: { isOnline: true, userId: input.userId },
+      });
+      return { tournament, player: updated, isNewJoin: false };
+    }
+    if (input.sessionToken && !input.nickname) {
+      throw new AppError(
+        'SESSION_NOT_FOUND',
+        'Session introuvable pour ce salon. Veuillez saisir un pseudo.'
+      );
     }
 
     // 2. Nouvelle inscription joueur
@@ -162,6 +166,7 @@ export async function joinTournament(input: {
     const player = await tx.player.create({
       data: {
         tournamentId: tournament.id,
+        userId: input.userId,
         nickname,
         role: 'PLAYER',
         isOnline: true,
@@ -204,7 +209,12 @@ export async function kickPlayer(
   tournamentId: string,
   adminPlayerId: string,
   targetPlayerId: string
-): Promise<{ players: PlayerDTO[]; kickedNickname: string }> {
+): Promise<{
+  players: PlayerDTO[];
+  kickedNickname: string;
+  kickedUserId: string | null;
+  tournamentName: string;
+}> {
   return prisma.$transaction(async (tx) => {
     const tournament = await tx.tournament.findUnique({
       where: { id: tournamentId },
@@ -241,6 +251,8 @@ export async function kickPlayer(
     return {
       players: remaining.map(toPlayerDTO),
       kickedNickname: target.nickname,
+      kickedUserId: target.userId,
+      tournamentName: tournament.name,
     };
   });
 }

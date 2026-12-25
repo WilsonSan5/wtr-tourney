@@ -12,6 +12,62 @@ export type MatchStatus =
 export type NotificationLevel = 'INFO' | 'WARNING' | 'URGENT';
 export type ChatSenderRole = 'PLAYER' | 'ADMIN' | 'SYSTEM';
 
+/** Rôle du compte sur le site (à distinguer de PlayerRole, propre à un salon). */
+export type UserRole = 'USER' | 'ADMIN';
+
+export interface UserDTO {
+  id: string;
+  username: string;
+  role: UserRole;
+}
+
+/** Actualité publiée par un admin, reçue par tous les comptes. */
+export interface NewsDTO {
+  id: number;
+  title: string;
+  content: string;
+  authorName: string;
+  createdAt: string;
+}
+
+/** Notification personnelle : un seul destinataire. */
+export interface UserNotificationDTO {
+  id: number;
+  message: string;
+  tournamentCode: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface DashboardRoomDTO {
+  code: string;
+  name: string;
+  status: TournamentStatus;
+  onlineCount: number;
+  playerCount: number;
+  maxPlayers: number;
+  messageCount: number;
+  lastMessageAt: string | null;
+  openMatches: number;
+  disputedMatches: number;
+}
+
+export interface DashboardDTO {
+  connectedUsers: number;
+  registeredUsers: number;
+  rooms: DashboardRoomDTO[];
+}
+
+/** Événements du flux SSE `/api/stream` (un flux par onglet connecté). */
+export interface LiveStreamEvents {
+  /** Envoyé à chaque (re)connexion : l'état à jour, donc rien n'est manqué. */
+  init: { news: NewsDTO[]; notifications: UserNotificationDTO[] };
+  news: NewsDTO;
+  notification: UserNotificationDTO;
+  /** Réservé aux admins. */
+  dashboard: DashboardDTO;
+}
+
 export interface TournamentDTO {
   id: string;
   code: string;

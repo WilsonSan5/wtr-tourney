@@ -16,6 +16,7 @@
     "db:down": "docker compose down",
     "db:generate": "npm run db:generate --workspace=@wtr-tourney/server",
     "db:migrate": "npm run db:migrate --workspace=@wtr-tourney/server",
+    "db:seed": "npm run build:shared && npm run db:seed --workspace=@wtr-tourney/server --",
     "db:studio": "npm run db:studio --workspace=@wtr-tourney/server"
   },
   "devDependencies": {

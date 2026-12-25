@@ -3,9 +3,12 @@ import type {
   ClientToServerEvents,
   PlayerRole,
   ServerToClientEvents,
+  UserDTO,
 } from '@wtr-tourney/shared';
 
 export interface SocketSessionData {
+  /** Compte connecté, fixé au handshake (voir socketAuth.ts). */
+  user?: UserDTO;
   tournamentId?: string;
   tournamentCode?: string;
   playerId?: string;

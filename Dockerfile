@@ -19,4 +19,4 @@ RUN npm run build:shared && npm run db:generate
 
 EXPOSE 3001 5173
 
-CMD ["sh", "-c", "npm run db:generate && npm run db:push --workspace=@wtr-tourney/server && npm run dev"]
+CMD ["sh", "-c", "npm run db:generate && npm run db:push --workspace=@wtr-tourney/server && npm run db:seed && npm run dev"]
