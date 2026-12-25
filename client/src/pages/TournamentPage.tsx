@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import type {
   ChatMessageDTO,
   MatchDTO,
@@ -8,6 +8,7 @@ import type {
   PlayerDTO,
   SelfPlayerDTO,
   TournamentDTO,
+  UserDTO,
 } from '@wtr-tourney/shared';
 import { ensureSocketConnected, socket } from '../lib/socket';
 import {
@@ -27,7 +28,10 @@ interface RouteState {
   nickname?: string;
 }
 
-export function TournamentPage() {
+/** Le compte n'est pas encore inscrit : on demande un pseudo, sans erreur. */
+const NOT_REGISTERED_CODES = ['SESSION_NOT_FOUND', 'NICKNAME_REQUIRED'];
+
+export function TournamentPage({ user }: { user: UserDTO }) {
   const { code: rawCode } = useParams<{ code: string }>();
   const code = rawCode?.trim().toUpperCase() ?? '';
   const location = useLocation();
@@ -36,7 +40,7 @@ export function TournamentPage() {
   const [wsConnected, setWsConnected] = useState(socket.connected);
   const [loading, setLoading] = useState(true);
   const [needsNickname, setNeedsNickname] = useState(false);
-  const [promptNickname, setPromptNickname] = useState('');
+  const [promptNickname, setPromptNickname] = useState(user.username);
   const [error, setError] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -76,11 +80,12 @@ export function TournamentPage() {
             if (isCancelled?.()) return;
             setLoading(false);
             if (!res.ok) {
-              if (res.error.code === 'SESSION_NOT_FOUND') {
+              if (NOT_REGISTERED_CODES.includes(res.error.code)) {
                 clearSessionToken(code);
                 setNeedsNickname(true);
+              } else {
+                setError(res.error.message);
               }
-              setError(res.error.message);
               return;
             }
 
@@ -182,7 +187,7 @@ export function TournamentPage() {
     };
 
     const onActionError = (err: { code: string; message: string }) => {
-      setError(err.message);
+      if (!NOT_REGISTERED_CODES.includes(err.code)) setError(err.message);
     };
 
     socket.on('connect', onConnect);
@@ -200,18 +205,15 @@ export function TournamentPage() {
     const savedToken = getSessionToken(code);
     const initialNickname = routeState?.nickname;
 
-    if (savedToken || initialNickname) {
-      void joinRoom(
-        {
-          sessionToken: savedToken ?? undefined,
-          nickname: initialNickname,
-        },
-        isCancelled
-      );
-    } else {
-      setLoading(false);
-      setNeedsNickname(true);
-    }
+    // Toujours tenter : le serveur reconnaît le compte s'il est déjà inscrit,
+    // même depuis un autre navigateur.
+    void joinRoom(
+      {
+        sessionToken: savedToken ?? undefined,
+        nickname: initialNickname,
+      },
+      isCancelled
+    );
 
     return () => {
       cancelled = true;
@@ -381,9 +383,6 @@ export function TournamentPage() {
     <main className="mx-auto flex min-h-screen max-w-7xl flex-col gap-5 px-4 py-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
-          <Link to="/" className="text-xs text-slate-400 hover:text-white">
-            &larr; Retour à l&apos;accueil
-          </Link>
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold text-white">
               {tournament ? tournament.name : `Salon ${code}`}
