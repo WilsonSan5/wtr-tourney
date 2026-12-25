@@ -9,11 +9,12 @@ import type { UserRole } from '@wtr-tourney/shared';
 import { prisma } from '../../src/db.js';
 import { apiRouter } from '../../src/http/apiRouter.js';
 import { createSession, createUser } from '../../src/services/authService.js';
-import { registerSocketHandlers } from '../../src/sockets/index.js';
+import { registerSocketHandlers, SOCKET_OPTIONS } from '../../src/sockets/index.js';
 
 export const TEST_PASSWORD = 'mot-de-passe-test';
+/** Préfixe des données de cette exécution : le nettoyage ne touche qu'à elles. */
+export const RUN = `E2E-${Math.random().toString(36).slice(2, 8)}`;
 const createdUserIds: string[] = [];
-const startedAt = new Date();
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,7 +44,7 @@ export async function startTestServer() {
   app.use(express.json());
   app.use('/api', apiRouter);
   const httpServer = http.createServer(app);
-  const ioServer = new Server(httpServer, { transports: ['websocket'] });
+  const ioServer = new Server(httpServer, SOCKET_OPTIONS);
   registerSocketHandlers(ioServer as never);
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
   const url = `http://localhost:${(httpServer.address() as AddressInfo).port}`;
@@ -51,11 +52,12 @@ export async function startTestServer() {
 
   return {
     url,
-    connect(cookie?: string): Socket {
+    connect(cookie?: string, reconnection = false): Socket {
       const socket = connectSocket(url, {
         transports: ['websocket'],
         forceNew: true,
-        reconnection: false,
+        reconnection,
+        reconnectionDelay: 300,
         extraHeaders: cookie ? { cookie } : undefined,
       });
       sockets.push(socket);
@@ -67,12 +69,8 @@ export async function startTestServer() {
       await sleep(200); // laisse les mises hors ligne se terminer
       ioServer.close();
       httpServer.closeAllConnections();
-      await prisma.tournament.deleteMany({
-        where: { name: { startsWith: 'E2E ' }, createdAt: { gte: startedAt } },
-      });
-      await prisma.news.deleteMany({
-        where: { title: { startsWith: 'E2E ' }, createdAt: { gte: startedAt } },
-      });
+      await prisma.tournament.deleteMany({ where: { name: { startsWith: RUN } } });
+      await prisma.news.deleteMany({ where: { title: { startsWith: RUN } } });
       await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
       await prisma.$disconnect();
     },

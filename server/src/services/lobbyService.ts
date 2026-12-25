@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { Player, Prisma } from '@prisma/client';
 import { MAX_PLAYERS, type PlayerDTO } from '@wtr-tourney/shared';
 import { prisma } from '../db.js';
 import { AppError } from './errors.js';
@@ -37,6 +38,17 @@ function validateNickname(raw: string): string {
     );
   }
   return trimmed;
+}
+
+/**
+ * Verrouille le salon jusqu'à la fin de la transaction. À utiliser par toute
+ * action qui dépend de la liste des inscrits : inscription, exclusion, lancement.
+ */
+export async function lockTournament(
+  tx: Prisma.TransactionClient,
+  tournamentId: string
+): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM tournaments WHERE id = ${tournamentId}::uuid FOR UPDATE`;
 }
 
 export async function createTournament(input: {
@@ -99,23 +111,39 @@ export async function joinTournament(input: {
   }
 
   return prisma.$transaction(async (tx) => {
-    const tournament = await tx.tournament.findUnique({
-      where: { code },
-      include: { players: true },
-    });
+    const load = async () => {
+      const tournament = await tx.tournament.findUnique({
+        where: { code },
+        include: { players: true },
+      });
+      if (!tournament) {
+        throw new AppError('TOURNAMENT_NOT_FOUND', `Aucun salon trouvé pour le code « ${code} ».`);
+      }
+      return tournament;
+    };
 
-    if (!tournament) {
-      throw new AppError('TOURNAMENT_NOT_FOUND', `Aucun salon trouvé pour le code « ${code} ».`);
-    }
-
-    // 1. Reconnexion : le compte est déjà inscrit dans ce salon. Le sessionToken
-    //    ne sert qu'aux joueurs sans compte : sur un navigateur partagé, il ne
-    //    doit pas donner accès au joueur d'un autre compte.
-    const existing =
-      tournament.players.find((p) => input.userId && p.userId === input.userId) ??
-      tournament.players.find(
+    // Le compte est-il déjà inscrit ? Le sessionToken ne sert qu'aux joueurs
+    // sans compte : sur un navigateur partagé, il ne doit pas donner accès au
+    // joueur d'un autre compte.
+    const findExisting = (players: Player[]) =>
+      players.find((p) => input.userId && p.userId === input.userId) ??
+      players.find(
         (p) => !p.userId && input.sessionToken && p.sessionToken === input.sessionToken
       );
+
+    let tournament = await load();
+    let existing = findExisting(tournament.players);
+
+    // Nouvelle inscription : verrouiller le salon, puis relire. Deux demandes
+    // simultanées passent ainsi l'une après l'autre, et la seconde voit la
+    // place prise par la première. Une reconnexion n'a pas besoin du verrou.
+    if (!existing && input.nickname) {
+      await lockTournament(tx, tournament.id);
+      tournament = await load();
+      existing = findExisting(tournament.players);
+    }
+
+    // 1. Reconnexion
     if (existing) {
       const updated = await tx.player.update({
         where: { id: existing.id },
@@ -177,6 +205,24 @@ export async function joinTournament(input: {
   });
 }
 
+/**
+ * Au démarrage du serveur, personne n'est encore connecté : efface les statuts
+ * « en ligne » laissés par un arrêt brutal.
+ */
+export async function resetOnlineStatuses(): Promise<void> {
+  await prisma.player.updateMany({
+    where: { isOnline: true },
+    data: { isOnline: false },
+  });
+}
+
+export async function isRegisteredPlayer(
+  tournamentId: string,
+  playerId: string
+): Promise<boolean> {
+  return (await prisma.player.count({ where: { id: playerId, tournamentId } })) === 1;
+}
+
 export async function setPlayerOnlineStatus(
   tournamentId: string,
   playerId: string,
@@ -216,6 +262,7 @@ export async function kickPlayer(
   tournamentName: string;
 }> {
   return prisma.$transaction(async (tx) => {
+    await lockTournament(tx, tournamentId);
     const tournament = await tx.tournament.findUnique({
       where: { id: tournamentId },
       include: { players: true },

@@ -39,6 +39,15 @@ function asOptionalId(value: unknown, field: string): string | null {
   return asId(value, field);
 }
 
+function asText(value: unknown, field: string): string {
+  if (typeof value !== 'string') invalid(`Le champ « ${field} » doit être un texte.`);
+  return value;
+}
+
+function asOptionalText(value: unknown, field: string): string | undefined {
+  return value === undefined || value === null ? undefined : asText(value, field);
+}
+
 function asScore(value: unknown, field: string): number {
   if (
     typeof value !== 'number' ||
@@ -71,6 +80,29 @@ export function safeAck<A extends (...args: never[]) => void>(
   ack: A | undefined
 ): A | undefined {
   return typeof ack === 'function' ? ack : undefined;
+}
+
+// Les longueurs (nom, pseudo) sont vérifiées dans lobbyService.
+export function parseCreateTournament(payload: unknown) {
+  const p = asObject(payload);
+  return {
+    name: asText(p.name, 'name'),
+    adminNickname: asOptionalText(p.adminNickname, 'adminNickname'),
+  };
+}
+
+export function parseJoinTournament(payload: unknown) {
+  const p = asObject(payload);
+  return {
+    code: asText(p.code, 'code'),
+    nickname: asOptionalText(p.nickname, 'nickname'),
+    sessionToken: asOptionalText(p.sessionToken, 'sessionToken'),
+  };
+}
+
+export function parseKickPlayer(payload: unknown) {
+  const p = asObject(payload);
+  return { playerId: asId(p.playerId, 'playerId') };
 }
 
 export function parseMatchReport(payload: unknown) {
