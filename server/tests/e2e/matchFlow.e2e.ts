@@ -21,7 +21,7 @@ import {
   resolveDispute,
   validateMatchResult,
 } from '../../src/services/matchService.js';
-import { call, createTestUser, sleep, startTestServer, type TestServer } from './testServer.js';
+import { RUN, call, createTestUser, sleep, startTestServer, type TestServer } from './testServer.js';
 
 // ---------------------------------------------------------------------------
 // Serveur de test
@@ -66,7 +66,7 @@ async function newClient(name: string, cookie?: string): Promise<TestClient> {
 /** Tournoi de 4 joueurs démarré, via les services (sans socket). */
 async function startedTournamentOf4() {
   const { tournament, admin } = await createTournament({
-    name: `E2E concurrence ${Date.now()}`,
+    name: `${RUN} concurrence ${Date.now()}`,
     adminNickname: 'Admin',
   });
   for (const nickname of ['Alice', 'Bob', 'Carol', 'Dave']) {
@@ -137,7 +137,7 @@ describe('concurrence sur un duel', () => {
 async function playFullTournament(playerCount: number) {
   const admin = await newClient('Admin');
   const { code } = await call(admin.socket, 'tournament:create', {
-    name: `E2E ${playerCount} joueurs ${Date.now()}`,
+    name: `${RUN} ${playerCount} joueurs ${Date.now()}`,
     adminNickname: 'Admin',
   });
   const tid = (await prisma.tournament.findUniqueOrThrow({ where: { code } })).id;

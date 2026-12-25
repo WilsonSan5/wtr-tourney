@@ -8,9 +8,11 @@ import type {
   ServerToClientEvents,
 } from '@wtr-tourney/shared';
 import { apiRouter } from './http/apiRouter.js';
+import { resetOnlineStatuses } from './services/lobbyService.js';
 import { notificationHub } from './sse/notificationHub.js';
 import {
   registerSocketHandlers,
+  SOCKET_OPTIONS,
   type SocketSessionData,
 } from './sockets/index.js';
 
@@ -53,10 +55,12 @@ const io = new Server<
     origin: CLIENT_URL,
     credentials: true,
   },
-  transports: ['websocket'],
+  ...SOCKET_OPTIONS,
 });
 
 registerSocketHandlers(io);
+
+await resetOnlineStatuses();
 
 httpServer.listen(PORT, () => {
   console.log(`[WTR-Tourney] Serveur prêt sur http://localhost:${PORT}`);

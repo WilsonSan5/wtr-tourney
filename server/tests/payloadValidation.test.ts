@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseAssignMatch,
+  parseCreateTournament,
+  parseJoinTournament,
+  parseKickPlayer,
   parseMatchContest,
   parseMatchId,
   parseMatchReport,
@@ -96,4 +99,23 @@ test('safeAck ignore un ack qui n est pas une fonction', () => {
   assert.equal(safeAck(fn), fn);
   assert.equal(safeAck(undefined), undefined);
   assert.equal(safeAck('pas une fonction' as unknown as () => void), undefined);
+});
+
+test('parseCreateTournament, parseJoinTournament et parseKickPlayer', () => {
+  assert.deepEqual(parseCreateTournament({ name: 'Coupe', userId: 'pirate' }), {
+    name: 'Coupe',
+    adminNickname: undefined,
+  });
+  assert.equal(parseJoinTournament({ code: 'ABC123', nickname: null }).nickname, undefined);
+  assert.deepEqual(parseKickPlayer({ playerId: ID_A }), { playerId: ID_A });
+
+  for (const payload of [undefined, null, 'texte', 42, [], {}]) {
+    rejects(() => parseCreateTournament(payload));
+    rejects(() => parseJoinTournament(payload));
+    rejects(() => parseKickPlayer(payload));
+  }
+  rejects(() => parseCreateTournament({ name: 'Coupe', adminNickname: 12 }));
+  rejects(() => parseJoinTournament({ code: { not: '' } }));
+  rejects(() => parseJoinTournament({ code: 'ABC123', sessionToken: { not: '' } }));
+  rejects(() => parseKickPlayer({ playerId: 'pas-un-uuid' }));
 });

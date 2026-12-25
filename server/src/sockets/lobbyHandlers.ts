@@ -3,46 +3,49 @@ import { refreshDashboard } from '../services/dashboardService.js';
 import { AppError, toActionError } from '../services/errors.js';
 import {
   createTournament,
+  isRegisteredPlayer,
   joinTournament,
   kickPlayer,
-  listTournamentPlayers,
-  setPlayerOnlineStatus,
 } from '../services/lobbyService.js';
 import { getTournamentSnapshot } from '../services/mappers.js';
 import { notifyUser } from '../services/userNotificationService.js';
+import {
+  parseCreateTournament,
+  parseJoinTournament,
+  parseKickPlayer,
+  safeAck,
+} from './payloadValidation.js';
+import {
+  addPlayerSocket,
+  forgetPlayer,
+  publishPresence,
+  removePlayerSocket,
+  socketIdsOf,
+} from './presence.js';
 import { rooms, type TypedIOServer, type TypedSocket } from './types.js';
 
-const activeSocketsByPlayer = new Map<string, Set<string>>();
+const KICKED_REASON = 'Vous avez été retiré du salon par l’administrateur.';
+
+/** Sort le socket du salon ; le compte connecté, lui, est conservé. */
+async function leaveRooms(socket: TypedSocket): Promise<void> {
+  const { user, tournamentId, playerId } = socket.data;
+  socket.data = { user };
+  if (!tournamentId || !playerId) return;
+
+  await socket.leave(rooms.tournament(tournamentId));
+  await socket.leave(rooms.player(playerId));
+  await socket.leave(rooms.admin(tournamentId));
+}
 
 async function detachSocketFromCurrentSession(
   io: TypedIOServer,
   socket: TypedSocket
 ): Promise<void> {
-  const { tournamentId, playerId, role } = socket.data;
-  if (!tournamentId || !playerId) return;
-
-  await socket.leave(rooms.tournament(tournamentId));
-  await socket.leave(rooms.player(playerId));
-  if (role === 'ADMIN') {
-    await socket.leave(rooms.admin(tournamentId));
+  const { tournamentId, playerId } = socket.data;
+  await leaveRooms(socket);
+  if (tournamentId && playerId) {
+    removePlayerSocket(io, tournamentId, playerId, socket.id);
   }
-
-  const sockets = activeSocketsByPlayer.get(playerId);
-  if (sockets) {
-    sockets.delete(socket.id);
-    if (sockets.size === 0) {
-      activeSocketsByPlayer.delete(playerId);
-      try {
-        const players = await setPlayerOnlineStatus(tournamentId, playerId, false);
-        io.to(rooms.tournament(tournamentId)).emit('players:updated', players);
-      } catch (err) {
-        console.error('[WS] Erreur mise hors ligne:', err);
-      }
-    }
-  }
-
-  socket.data = { user: socket.data.user };
-  refreshDashboard();
 }
 
 async function attachSocketToSession(
@@ -55,11 +58,7 @@ async function attachSocketToSession(
     role: PlayerRole;
   }
 ): Promise<void> {
-  if (
-    socket.data.playerId &&
-    (socket.data.playerId !== session.playerId ||
-      socket.data.tournamentId !== session.tournamentId)
-  ) {
+  if (socket.data.playerId && socket.data.playerId !== session.playerId) {
     await detachSocketFromCurrentSession(io, socket);
   }
 
@@ -71,26 +70,51 @@ async function attachSocketToSession(
     await socket.join(rooms.admin(session.tournamentId));
   }
 
-  let sockets = activeSocketsByPlayer.get(session.playerId);
-  if (!sockets) {
-    sockets = new Set<string>();
-    activeSocketsByPlayer.set(session.playerId, sockets);
+  addPlayerSocket(session.playerId, socket.id);
+  // Onglet fermé pendant la requête : `disconnect` est déjà passé.
+  if (!socket.connected) {
+    removePlayerSocket(io, session.tournamentId, session.playerId, socket.id);
   }
-  sockets.add(socket.id);
+}
+
+/**
+ * Après une micro-coupure, Socket.IO a restauré les rooms et renvoyé les
+ * événements manqués. Il reste à rétablir la présence, sauf si le joueur a été
+ * exclu entre-temps.
+ */
+async function resumeSession(io: TypedIOServer, socket: TypedSocket): Promise<void> {
+  const { tournamentId, playerId } = socket.data;
+  if (!tournamentId || !playerId) return;
+
+  addPlayerSocket(playerId, socket.id);
+  if (await isRegisteredPlayer(tournamentId, playerId)) {
+    await publishPresence(io, tournamentId, playerId);
+  } else {
+    forgetPlayer(playerId);
+    await leaveRooms(socket);
+    socket.emit('player:kicked', { reason: KICKED_REASON });
+  }
 }
 
 export function registerLobbyHandlers(
   io: TypedIOServer,
   socket: TypedSocket
 ): void {
+  if (socket.recovered) {
+    resumeSession(io, socket).catch((err) =>
+      console.error('[WS] Erreur reprise de session :', err)
+    );
+  }
+
   socket.on('tournament:create', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { user } = socket.data;
       if (user?.role !== 'ADMIN') {
         throw new AppError('FORBIDDEN', 'Seul un administrateur peut créer un tournoi.');
       }
       const { tournament, admin } = await createTournament({
-        ...payload,
+        ...parseCreateTournament(payload),
         userId: user.id,
       });
 
@@ -104,7 +128,7 @@ export function registerLobbyHandlers(
       const snapshot = await getTournamentSnapshot(tournament.id, admin.id);
       socket.emit('tournament:state', snapshot);
 
-      ack?.({
+      reply?.({
         ok: true,
         data: { code: tournament.code, sessionToken: admin.sessionToken },
       });
@@ -112,14 +136,15 @@ export function registerLobbyHandlers(
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 
   socket.on('tournament:join', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournament, player } = await joinTournament({
-        ...payload,
+        ...parseJoinTournament(payload),
         userId: socket.data.user?.id,
       });
 
@@ -130,55 +155,44 @@ export function registerLobbyHandlers(
         role: player.role,
       });
 
+      // Mettre à jour la liste de présence pour tout le salon
+      await publishPresence(io, tournament.id, player.id);
+
       const snapshot = await getTournamentSnapshot(tournament.id, player.id);
       socket.emit('tournament:state', snapshot);
-
-      // Mettre à jour la liste de présence pour tout le salon
-      const players = await listTournamentPlayers(tournament.id);
-      io.to(rooms.tournament(tournament.id)).emit('players:updated', players);
-
-      ack?.({ ok: true, data: snapshot });
-      refreshDashboard();
+      reply?.({ ok: true, data: snapshot });
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 
   socket.on('admin:kick_player', async (payload, ack) => {
+    const reply = safeAck(ack);
     try {
       const { tournamentId, playerId } = socket.data;
       if (!tournamentId || !playerId) {
-        throw new Error('Non authentifié dans un salon.');
+        throw new AppError('UNAUTHORIZED', 'Vous devez rejoindre un salon.');
       }
 
+      const { playerId: targetId } = parseKickPlayer(payload);
       const { players, kickedUserId, tournamentName } = await kickPlayer(
         tournamentId,
         playerId,
-        payload.playerId
+        targetId
       );
 
       // Notifier le joueur expulsé et nettoyer ses rooms
-      io.to(rooms.player(payload.playerId)).emit('player:kicked', {
-        reason: 'Vous avez été retiré du salon par l’administrateur.',
-      });
-
-      const targetSocketIds = activeSocketsByPlayer.get(payload.playerId);
-      if (targetSocketIds) {
-        for (const sid of targetSocketIds) {
-          const targetSocket = io.sockets.sockets.get(sid);
-          if (targetSocket) {
-            await targetSocket.leave(rooms.tournament(tournamentId));
-            await targetSocket.leave(rooms.player(payload.playerId));
-            targetSocket.data = { user: targetSocket.data.user };
-          }
-        }
-        activeSocketsByPlayer.delete(payload.playerId);
+      io.to(rooms.player(targetId)).emit('player:kicked', { reason: KICKED_REASON });
+      for (const socketId of socketIdsOf(targetId)) {
+        const targetSocket = io.sockets.sockets.get(socketId);
+        if (targetSocket) await leaveRooms(targetSocket);
       }
+      forgetPlayer(targetId);
 
       io.to(rooms.tournament(tournamentId)).emit('players:updated', players);
-      ack?.({ ok: true, data: { playerId: payload.playerId } });
+      reply?.({ ok: true, data: { playerId: targetId } });
       refreshDashboard();
       if (kickedUserId) {
         notifyUser(
@@ -190,7 +204,7 @@ export function registerLobbyHandlers(
     } catch (err) {
       const error = toActionError(err);
       socket.emit('error:action', error);
-      ack?.({ ok: false, error });
+      reply?.({ ok: false, error });
     }
   });
 

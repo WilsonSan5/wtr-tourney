@@ -9,6 +9,7 @@ import {
 } from '@wtr-tourney/shared';
 import { prisma } from '../db.js';
 import { AppError } from './errors.js';
+import { lockTournament } from './lobbyService.js';
 import { toChatMessageDTO, toMatchDTO, toTournamentDTO } from './mappers.js';
 
 export interface BracketMatchSeed {
@@ -231,6 +232,8 @@ export async function startTournament(input: {
   systemMessage: ChatMessageDTO;
 }> {
   return prisma.$transaction(async (tx) => {
+    // Aucun joueur ne doit entrer ou sortir pendant la construction de l'arbre.
+    await lockTournament(tx, input.tournamentId);
     const tournament = await tx.tournament.findUnique({
       where: { id: input.tournamentId },
       include: { players: { orderBy: { joinedAt: 'asc' } } },

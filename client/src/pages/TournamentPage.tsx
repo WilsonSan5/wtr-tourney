@@ -117,6 +117,8 @@ export function TournamentPage({ user }: { user: UserDTO }) {
 
     const onConnect = () => {
       setWsConnected(true);
+      // Coupure brève : le serveur a déjà rétabli la session et les messages manqués.
+      if (socket.recovered) return;
       const token = getSessionToken(code);
       if (token) {
         socket.emit('tournament:join', { code, sessionToken: token });

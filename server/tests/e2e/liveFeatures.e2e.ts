@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import type { DashboardDTO, LiveStreamEvents } from '@wtr-tourney/shared';
 import { prisma } from '../../src/db.js';
 import {
+  RUN,
   call,
   createTestUser,
   sleep,
@@ -67,7 +68,8 @@ async function openTab(cookie: string) {
 }
 
 async function until(condition: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 60; i++) {
+  // Plus long que le délai de grâce avant de passer hors ligne (4 s).
+  for (let i = 0; i < 140; i++) {
     if (condition()) return;
     await sleep(50);
   }
@@ -116,13 +118,13 @@ describe('comptes', () => {
 
   test('un USER ne peut ni créer de tournoi ni publier d’actualité', async () => {
     const user = await createTestUser();
-    await assert.rejects(call(server.connect(user.cookie), 'tournament:create', { name: 'E2E interdit' }), /FORBIDDEN/);
-    assert.equal((await post('/news', { title: 'E2E', content: 'x' }, user.cookie)).status, 403);
+    await assert.rejects(call(server.connect(user.cookie), 'tournament:create', { name: `${RUN} interdit` }), /FORBIDDEN/);
+    assert.equal((await post('/news', { title: RUN, content: 'x' }, user.cookie)).status, 403);
   });
 
   test('le jeton d’un autre compte ne permet pas de prendre sa place', async () => {
     const [admin, alice, eve] = [await createTestUser('ADMIN'), await createTestUser(), await createTestUser()];
-    const { code } = await call(server.connect(admin.cookie), 'tournament:create', { name: 'E2E jeton' });
+    const { code } = await call(server.connect(admin.cookie), 'tournament:create', { name: `${RUN} jeton` });
     const state = await call(server.connect(alice.cookie), 'tournament:join', { code, nickname: 'Alice' });
     await assert.rejects(
       call(server.connect(eve.cookie), 'tournament:join', { code, sessionToken: state.self.sessionToken }),
@@ -136,13 +138,13 @@ describe('actualités', () => {
     const [admin, alice, bob] = [await createTestUser('ADMIN'), await createTestUser(), await createTestUser()];
     const tabs = [await openTab(admin.cookie), await openTab(alice.cookie)];
 
-    const res = await post('/news', { title: 'E2E annonce', content: 'Bonjour' }, admin.cookie);
+    const res = await post('/news', { title: `${RUN} annonce`, content: 'Bonjour' }, admin.cookie);
     assert.equal(res.status, 201);
     for (const tab of tabs) await until(() => tab.received('news').length === 1, 'actualité reçue');
 
     // Bob était hors ligne : il la trouve dans `init`.
     const late = await openTab(bob.cookie);
-    assert.ok(late.received('init')[0].news.some((n) => n.title === 'E2E annonce'));
+    assert.ok(late.received('init')[0].news.some((n) => n.title === `${RUN} annonce`));
 
     assert.equal((await post('/news', { title: '  ', content: 'x' }, admin.cookie)).status, 400);
     [...tabs, late].forEach((t) => t.close());
@@ -161,7 +163,7 @@ describe('notifications personnelles et tableau de bord', () => {
     const lastDashboard = () => adminTab.received('dashboard').at(-1) as DashboardDTO;
 
     const adminSocket = server.connect(admin.cookie);
-    const { code } = await call(adminSocket, 'tournament:create', { name: 'E2E duel' });
+    const { code } = await call(adminSocket, 'tournament:create', { name: `${RUN} duel` });
     const room = () => lastDashboard()?.rooms.find((r) => r.code === code);
 
     const join = async (user: typeof alice, nickname: string) => {
