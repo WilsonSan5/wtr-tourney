@@ -7,8 +7,8 @@ Projet Web Temps Réel (ESGI 5IW2) : tournois en élimination directe, joués en
 | Prénom | NOM | Classe |
 |---|---|---|
 | Mohed | ABBAS | 5IW2 |
-| **À COMPLÉTER** | **À COMPLÉTER** | **À COMPLÉTER** |
-| **À COMPLÉTER** | **À COMPLÉTER** | **À COMPLÉTER** |
+| Ilia | CHOUMITZKY | 5IW2 |
+| Wilson | SAN | 5IW2 |
 
 ## Lancer le projet
 
