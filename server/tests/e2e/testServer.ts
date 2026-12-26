@@ -9,6 +9,7 @@ import type { UserRole } from '@wtr-tourney/shared';
 import { prisma } from '../../src/db.js';
 import { apiRouter } from '../../src/http/apiRouter.js';
 import { createSession, createUser } from '../../src/services/authService.js';
+import { notificationHub } from '../../src/sse/notificationHub.js';
 import { registerSocketHandlers, SOCKET_OPTIONS } from '../../src/sockets/index.js';
 
 export const TEST_PASSWORD = 'mot-de-passe-test';
@@ -42,6 +43,9 @@ export type TestServer = Awaited<ReturnType<typeof startTestServer>>;
 export async function startTestServer() {
   const app = express();
   app.use(express.json());
+  app.get('/api/tournaments/:code/notifications/stream', (req, res) =>
+    notificationHub.handleStream(req, res)
+  );
   app.use('/api', apiRouter);
   const httpServer = http.createServer(app);
   const ioServer = new Server(httpServer, SOCKET_OPTIONS);
