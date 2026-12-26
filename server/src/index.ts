@@ -9,6 +9,7 @@ import type {
 } from '@wtr-tourney/shared';
 import { apiRouter } from './http/apiRouter.js';
 import { resetOnlineStatuses } from './services/lobbyService.js';
+import { handleShutdownSignals } from './shutdown.js';
 import { notificationHub } from './sse/notificationHub.js';
 import {
   registerSocketHandlers,
@@ -35,9 +36,9 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Flux SSE dédié aux notifications globales admin
-app.get('/api/tournaments/:code/notifications/stream', (req, res) => {
-  void notificationHub.handleStream(req, res);
-});
+app.get('/api/tournaments/:code/notifications/stream', (req, res) =>
+  notificationHub.handleStream(req, res)
+);
 
 // Comptes, actualités et flux SSE du site (actualités, notifications, tableau de bord)
 app.use('/api', apiRouter);
@@ -59,6 +60,7 @@ const io = new Server<
 });
 
 registerSocketHandlers(io);
+handleShutdownSignals(httpServer, io);
 
 await resetOnlineStatuses();
 

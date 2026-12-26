@@ -64,10 +64,14 @@ test('ChatRateLimiter bloque au 6e message en moins de 5 secondes puis débloque
   const t0 = 10_000;
 
   for (let i = 0; i < 5; i++) {
-    assert.doesNotThrow(() => limiter.check('sock-1', t0 + i * 200));
+    assert.doesNotThrow(() => limiter.check('player-1', t0 + i * 200));
   }
 
-  assert.throws(() => limiter.check('sock-1', t0 + 1000), /Trop de messages/);
+  assert.throws(() => limiter.check('player-1', t0 + 1000), /Trop de messages/);
   // Après la fenêtre de 5s -> autorisé de nouveau
-  assert.doesNotThrow(() => limiter.check('sock-1', t0 + 5_500));
+  assert.doesNotThrow(() => limiter.check('player-1', t0 + 5_500));
+
+  // Un joueur silencieux depuis plus de 5 s ne reste pas en mémoire.
+  limiter.check('player-2', t0 + 20_000);
+  assert.deepEqual([...(limiter as any).timestamps.keys()], ['player-2']);
 });

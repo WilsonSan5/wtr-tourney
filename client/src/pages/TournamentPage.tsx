@@ -53,8 +53,9 @@ export function TournamentPage({ user }: { user: UserDTO }) {
   const [assignedBanner, setAssignedBanner] = useState<string | null>(null);
   const [disputeBanner, setDisputeBanner] = useState<string | null>(null);
 
+  // Une fois dans le salon seulement : on sait alors que le code existe.
   const { notifications, setNotifications, isConnected: sseConnected } =
-    useNotificationStream(code);
+    useNotificationStream(tournament?.code);
 
   const joinRoom = useCallback(
     async (
