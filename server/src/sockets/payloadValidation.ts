@@ -1,4 +1,4 @@
-import type { PairingMode } from '@wtr-tourney/shared';
+import type { NotificationLevel, PairingMode } from '@wtr-tourney/shared';
 import { AppError } from '../services/errors.js';
 
 /**
@@ -103,6 +103,19 @@ export function parseJoinTournament(payload: unknown) {
 export function parseKickPlayer(payload: unknown) {
   const p = asObject(payload);
   return { playerId: asId(p.playerId, 'playerId') };
+}
+
+// Longueurs et texte vide : vérifiés dans chatService et notificationService.
+export function parseChatMessage(payload: unknown) {
+  return { content: asText(asObject(payload).content, 'content') };
+}
+
+export function parseAdminNotification(payload: unknown) {
+  const p = asObject(payload);
+  return {
+    level: asOneOf<NotificationLevel>(p.level, ['INFO', 'WARNING', 'URGENT'], 'level'),
+    message: asText(p.message, 'message'),
+  };
 }
 
 export function parseMatchReport(payload: unknown) {

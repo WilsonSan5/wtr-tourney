@@ -9,6 +9,7 @@ import type {
 } from '@wtr-tourney/shared';
 import { apiRouter } from './http/apiRouter.js';
 import { resetOnlineStatuses } from './services/lobbyService.js';
+import { handleShutdownSignals } from './shutdown.js';
 import { notificationHub } from './sse/notificationHub.js';
 import {
   registerSocketHandlers,
@@ -59,6 +60,7 @@ const io = new Server<
 });
 
 registerSocketHandlers(io);
+handleShutdownSignals(httpServer, io);
 
 await resetOnlineStatuses();
 

@@ -7,10 +7,16 @@ const MAX_MESSAGE_LENGTH = 500;
 const RATE_WINDOW_MS = 5_000;
 const MAX_MESSAGES_PER_WINDOW = 5;
 
+/** Anti-spam : 5 messages par 5 secondes et par joueur, tous onglets confondus. */
 export class ChatRateLimiter {
   private readonly timestamps = new Map<string, number[]>();
 
   check(key: string, now = Date.now()): void {
+    // Oublie les joueurs qui n'ont rien écrit récemment.
+    for (const [k, times] of this.timestamps) {
+      if (now - times[times.length - 1] >= RATE_WINDOW_MS) this.timestamps.delete(k);
+    }
+
     const history = (this.timestamps.get(key) ?? []).filter(
       (ts) => now - ts < RATE_WINDOW_MS
     );
@@ -24,10 +30,6 @@ export class ChatRateLimiter {
 
     history.push(now);
     this.timestamps.set(key, history);
-  }
-
-  clear(key: string): void {
-    this.timestamps.delete(key);
   }
 }
 

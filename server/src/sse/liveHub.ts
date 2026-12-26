@@ -1,7 +1,6 @@
 import type { Response } from 'express';
 import type { LiveStreamEvents, UserDTO } from '@wtr-tourney/shared';
-
-const HEARTBEAT_INTERVAL_MS = 25_000;
+import { openSseStream, writeFrame } from './sseStream.js';
 
 interface LiveClient {
   res: Response;
@@ -15,22 +14,9 @@ class LiveHub {
 
   /** Ouvre le flux ; `onClose` est appelé quand l'onglet se ferme. */
   open(res: Response, user: UserDTO, sessionId: string, onClose: () => void): LiveClient {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    // En cas de coupure, EventSource se reconnecte tout seul après 3 s.
-    res.write('retry: 3000\n\n');
-
     const client = { res, user, sessionId };
     this.clients.add(client);
-
-    // Un commentaire régulier évite qu'un proxy coupe une connexion inactive.
-    const heartbeat = setInterval(() => res.write(': ping\n\n'), HEARTBEAT_INTERVAL_MS);
-    res.on('close', () => {
-      clearInterval(heartbeat);
+    openSseStream(res, () => {
       this.clients.delete(client);
       onClose();
     });
@@ -43,9 +29,7 @@ class LiveHub {
     data: LiveStreamEvents[E]
   ): void {
     const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const { res } of clients) {
-      if (!res.writableEnded) res.write(frame);
-    }
+    for (const { res } of clients) writeFrame(res, frame);
   }
 
   all(): LiveClient[] {
@@ -70,6 +54,11 @@ class LiveHub {
     for (const client of this.all()) {
       if (client.sessionId === sessionId) client.res.end();
     }
+  }
+
+  /** Arrêt du serveur : termine tous les flux. */
+  closeAll(): void {
+    for (const { res } of this.all()) res.end();
   }
 }
 
